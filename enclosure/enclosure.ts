@@ -1,0 +1,337 @@
+// Graviton enclosure - parametric model, writes print-ready STLs into ./print (and assembled ones into ./stl for the preview)
+// Run: node enclosure.ts
+//
+// Three printed parts, no glue:
+//   bottom  - ball with flat bottom, battery sleeve, switch pocket, threaded neck with a ledge + 4 pegs for the LilyPad
+//   carrier - sits on the board, keyed to the neck so it never turns, clamps the board, the ring is glued onto its shelf
+//   hoop    - plain threaded collar, presses the carrier flange down
+// The ring and the board never rotate against each other, so the wires between them never twist.
+import Module from 'manifold-3d'
+import { writeFileSync, mkdirSync } from 'node:fs'
+
+// All dimensions in mm. Measure your real parts and tweak these.
+export const P = {
+  fit: 0.3, // print clearance around the boards
+  wall: 2, // shell wall
+  floor: 2,
+  R: 37, // outer sphere radius (74 mm ball)
+  topRim: 5, // width of the hoop's flat top face around the ring - bigger = less of the sphere cut off at the top
+
+  board: { d: 50, t: 1.6 }, // LilyPad Arduino 328 main board
+  // sewing petal holes, evenly spaced, hole 0 at +x (rotate with `offset` to match your board)
+  holes: { n: 22, r: 22.5, d: 2.6, offset: 0 },
+  pegs: { d: 2.2, idx: [0, 6, 11, 17], above: 0.8 }, // pegs through these petal holes - pick petals without solder blobs
+  through: [8, 9, 10], // no ledge under these holes, cables pass down through them into the ball
+  ring: { d: 50, id: 35, t: 1.6, led: 5, ledH: 1.6, n: 12 }, // NeoPixel ring, LEDs at 0, 30, 60... deg
+  clear: 4, // space between the board top and the ring underside (accelerometer, header, wires)
+  battery: { t: 9.5, w: 20, h: 30 }, // 952030 LiPo, stands upright with the wires on top
+  holder: { wall: 1.5, h: 12, fit: 0.4 },
+  wireGap: 5, // space between the battery top and the board underside
+
+  seat: 4, // how far the ledge reaches under the board edge
+  thread: { pitch: 2.5, depth: 1, len: 8, fit: 0.35, neck: 3 }, // 45 deg trapezoid thread, neck = wall under the thread root
+  gap: 0.4, // hoop bottom stays this far above the shoulder, so the hoop clamps the carrier, not the shell
+
+  // carrier
+  contact: 1, // how far the carrier presses onto the board edge (keep clear of the accelerometer)
+  flange: 1.5,
+  tube: 1, // wall of the ring holder, also the snap arm thickness
+  ringFit: 0.15,
+  shelf: { r: 20, t: 1.5 }, // ring shelf: inner radius (ring id is 17.5) and thickness
+  keys: { angles: [105, 285], w: 3.5, h: 0.7 }, // bumps on the neck top, slots in the carrier
+
+  // C&K OS102011MA1QN1 mini slide switch (SparkFun COM-00102) - measure yours. Sits right under the thread,
+  // where the wall is vertical; top = gap between the body pocket and the shoulder
+  sw: { angle: 90, top: 1.5, l: 8.6, w: 4.4, d: 4.5, actW: 2, actT: 1.6, travel: 2, fit: 0.1, minWall: 1.2 },
+}
+
+const wasm = await Module()
+wasm.setup?.()
+const { Manifold, CrossSection } = wasm
+type M = InstanceType<typeof Manifold>
+
+const SEG = 160
+const cyl = (h: number, r: number, z = 0, r2 = r) => Manifold.cylinder(h, r, r2, SEG).translate([0, 0, z])
+const box = (x: number, y: number, z: number, cx = 0, cy = 0, z0 = 0) =>
+  Manifold.cube([x, y, z], true).translate([cx, cy, z0 + z / 2])
+// box spanning radius r0..r1 along the +x axis, then turned to angle a
+const radial = (r0: number, r1: number, w: number, z0: number, z1: number, a: number) =>
+  box(r1 - r0, w, z1 - z0, (r0 + r1) / 2, 0, z0).rotate([0, 0, a])
+const revolve = (pts: [number, number][]) => Manifold.revolve(new CrossSection([pts], 'EvenOdd'), SEG)
+const union = (ms: M[]) => Manifold.union(ms)
+
+// Derived (z = 0 is the table)
+const { board, ring, battery, thread: T } = P
+const boardR = board.d / 2
+const boreR = boardR + P.fit // neck inside, board drops in here
+const ledgeR = boardR - P.seat
+const seatZ = P.floor + battery.h + P.wireGap // board underside
+const boardTop = seatZ + board.t
+const neckTop = boardTop - 0.3 // carrier flange floats 0.3 above the neck, so all clamping goes through the board
+const splitZ = neckTop - T.len
+const rootR = boreR + T.neck
+const crestR = rootR + T.depth
+const nutR = crestR + T.fit // hoop bore at the thread crest
+const hoopBottom = splitZ + P.gap
+
+const cInR = boardR - P.contact // carrier inner radius at the board
+const pocketR = ring.d / 2 + P.ringFit
+const tubeOut = pocketR + P.tube
+const flangeTop = boardTop + P.flange
+const ringZ = boardTop + P.clear // ring underside
+const cTop = ringZ + ring.t // carrier top = ring top
+const lipInR = tubeOut + P.fit
+const hoopTop = cTop
+
+// sphere centre: hoop's top face is `topRim` wide around the ring
+const zc = hoopTop - Math.sqrt(P.R ** 2 - (lipInR + P.topRim) ** 2)
+const sphereR = (z: number, R = P.R) => Math.sqrt(Math.max(0, R ** 2 - (z - zc) ** 2))
+const arc = (z0: number, z1: number, R = P.R, n = 48) =>
+  Array.from({ length: n + 1 }, (_, i) => z0 + ((z1 - z0) * i) / n).map((z): [number, number] => [sphereR(z, R), z])
+
+// Single start trapezoid thread with 45 deg flanks. The cross-section at height z is r(t) = f(z - pitch * t / 2pi),
+// so extruding the section with a twist of one turn per pitch gives the exact helix. Bolt and nut both start
+// on the same pitch grid (z0 - splitZ = k * pitch), so they mesh.
+function thread(root: number, z0: number, z1: number): M {
+  const { pitch: p, depth: d } = T
+  const flat = (p - 2 * d) / 2
+  const tooth = (u: number) => {
+    u = ((u % p) + p) % p
+    if (u < flat) {
+      return 0
+    }
+    if (u < flat + d) {
+      return u - flat
+    }
+    if (u < 2 * flat + d) {
+      return d
+    }
+    return d - (u - 2 * flat - d)
+  }
+  const n = 180
+  const pts = Array.from({ length: n }, (_, i): [number, number] => {
+    const t = (2 * Math.PI * i) / n
+    const r = root + tooth(z0 - (p * t) / (2 * Math.PI))
+    return [r * Math.cos(t), r * Math.sin(t)]
+  })
+  const h = z1 - z0
+  return Manifold.extrude(new CrossSection([pts], 'EvenOdd'), h, Math.ceil((h / p) * 24), (360 * h) / p).translate([0, 0, z0])
+}
+
+// switch geometry: body face (towards the outside) sits as far out as the curved wall allows
+const S = P.sw
+const swHalfL = S.l / 2 + S.fit
+const swHalfW = S.w / 2 + S.fit
+const swZ = splitZ - S.top - swHalfW
+const swFace = Math.min(...[-1, 1].map((s) => {
+  const ro = sphereR(swZ + s * swHalfW)
+  return Math.sqrt(ro ** 2 - swHalfL ** 2) - S.minWall
+}))
+const swIn = swFace - S.d - S.fit // inner face of the body, where the pins come out
+const holeAngle = (i: number) => P.holes.offset + (360 * i) / P.holes.n
+// pie slice r0..r1, z0..z1 over the `through` petal holes, half a petal past the outer ones
+const cableSector = (r0: number, r1: number, z0: number, z1: number) => {
+  const step = 360 / P.holes.n
+  const start = Math.min(...P.through.map(holeAngle)) - step / 2
+  return Manifold.revolve(new CrossSection([[[r0, z0], [r1, z0], [r1, z1], [r0, z1]]], 'EvenOdd'), SEG, P.through.length * step)
+    .rotate([0, 0, start])
+}
+
+function bottom(): M {
+  const outer = revolve([[0, 0], ...arc(0, splitZ), [rootR, splitZ], [rootR, neckTop], [0, neckTop]])
+  let b = outer
+  // male thread, top turn chamfered at 45 deg so it starts cleanly
+  b = b.add(thread(rootR, splitZ, neckTop).intersect(cyl(T.len, crestR + T.len - T.depth, splitZ, crestR - T.depth)))
+
+  // cavity: inner sphere, a 45 deg cone in to the neck bore (no supports), the bore, and the ledge with a 45 deg chamfer under it
+  let t = 0
+  for (let lo = 0, hi = 20, i = 0; i < 60; i++) {
+    t = (lo + hi) / 2
+    if ((boreR + t) ** 2 + (splitZ - t - zc) ** 2 < (P.R - P.wall) ** 2) {
+      lo = t
+    } else {
+      hi = t
+    }
+  }
+  const ledgeH = 1
+  b = b.subtract(revolve([
+    [0, P.floor], ...arc(P.floor, splitZ - t, P.R - P.wall), [boreR, splitZ],
+    [boreR, seatZ - ledgeH - P.seat - P.fit], [ledgeR, seatZ - ledgeH], [ledgeR, seatZ], [boreR, seatZ],
+    [boreR, neckTop + 5], [0, neckTop + 5],
+  ]))
+
+  // no ledge under the cable holes: a sector of the ledge is cut away, half a petal past the outer holes
+  b = b.subtract(cableSector(ledgeR - 1, boreR, seatZ - ledgeH - P.seat - P.fit - 0.5, seatZ + 0.01))
+
+  // pegs through the petal holes, pointed tip so the board finds them
+  const { pegs } = P
+  for (const i of pegs.idx) {
+    const h = board.t + pegs.above
+    const peg = cyl(h - 0.5, pegs.d / 2, seatZ, pegs.d / 2).add(cyl(0.5, pegs.d / 2, seatZ + h - 0.5, pegs.d / 2 - 0.4))
+    b = b.add(peg.translate([P.holes.r, 0, 0]).rotate([0, 0, holeAngle(i)]))
+  }
+  // key bumps on the neck top, they sit in slots under the carrier flange
+  for (const a of P.keys.angles) {
+    b = b.add(radial(boreR + 0.3, rootR - 0.5, P.keys.w, neckTop - 0.01, neckTop + P.keys.h, a))
+  }
+
+  // battery sleeve on the floor, open top, slots in the wide walls to push the cell out with a finger
+  const { holder: H } = P
+  const iw = battery.w + H.fit * 2
+  const it = battery.t + H.fit * 2
+  b = b.add(box(iw + H.wall * 2, it + H.wall * 2, H.h, 0, 0, P.floor - 0.5)
+    .subtract(box(iw, it, H.h + 2, 0, 0, P.floor))
+    .subtract(box(iw - 8, it + H.wall * 2 + 2, H.h, 0, 0, P.floor + 3)))
+
+  // switch: a frame grown out of the wall, a press-fit pocket open towards the inside, and the actuator slot through the wall
+  // the frame's underside is a 45 deg cone so it prints without support
+  const frameTop = swZ + swHalfW + 2
+  const supportZ = swZ - swHalfW - 2
+  const frame = radial(swIn, P.R + 1, 2 * swHalfL + 4, 0, frameTop, 0).intersect(outer)
+    .subtract(cyl(supportZ, swIn + supportZ, 0, swIn))
+  const pocket = radial(swIn - 5, swFace, 2 * swHalfL, swZ - swHalfW, swZ + swHalfW, 0)
+  const slotL = S.actW + S.travel + 0.6
+  const slot = radial(swFace - 0.1, P.R + 2, slotL, swZ - (S.actT + 0.6) / 2, swZ + (S.actT + 0.6) / 2, 0)
+  b = b.add(frame.rotate([0, 0, S.angle])).subtract(pocket.add(slot).rotate([0, 0, S.angle]))
+  return b
+}
+
+function carrier(): M {
+  // profile: contact annulus on the board, flange over the neck, wide shelf the ring is glued to (45 deg underside,
+  // prints without support), shallow pocket that centres the ring
+  const shelfUnder = ringZ - P.shelf.t
+  const chamferZ = Math.max(boardTop, shelfUnder - (cInR - P.shelf.r))
+  let c = revolve([
+    [cInR, boardTop], [crestR, boardTop], [crestR, flangeTop], [tubeOut, flangeTop], [tubeOut, cTop],
+    [pocketR, cTop], [pocketR, ringZ], [P.shelf.r, ringZ], [P.shelf.r, shelfUnder], [P.shelf.r + shelfUnder - chamferZ, chamferZ],
+    ...(chamferZ > boardTop ? [[cInR, chamferZ] as [number, number]] : []),
+  ])
+  // key slots for the neck bumps
+  for (const a of P.keys.angles) {
+    c = c.subtract(radial(boreR + 0.1, rootR - 0.3, P.keys.w + 0.6, boardTop - 1, boardTop + P.keys.h + 0.3, a))
+  }
+  // same cable sector as the ledge, through the shelf, so the ring wires go straight down to the petal holes.
+  // The tube and flange stay whole, so the carrier is still one ring.
+  c = c.subtract(cableSector(P.shelf.r - 1, pocketR, boardTop - 0.01, ringZ + 0.01))
+  // clearance holes for the peg tips
+  for (const i of P.pegs.idx) {
+    c = c.subtract(cyl(P.pegs.above + 0.5, P.pegs.d / 2 + 0.4, boardTop - 0.01).translate([P.holes.r, 0, 0]).rotate([0, 0, holeAngle(i)]))
+  }
+  return c
+}
+
+function hoop(): M {
+  let h = revolve([[0, hoopBottom], ...arc(hoopBottom, hoopTop), [0, hoopTop]])
+  h = h.subtract(thread(rootR + T.fit, splitZ - 2 * T.pitch, boardTop))
+  h = h.subtract(cyl(1.2, nutR + 1.2, hoopBottom - 0.01, nutR)) // 45 deg lead-in
+  h = h.subtract(cyl(flangeTop - boardTop + 0.01, nutR, boardTop - 0.005)) // room for the carrier flange
+  return h.subtract(cyl(hoopTop + 1, lipInR, 0)) // lip over the flange, around the ring
+}
+
+// Reference only (not printed)
+const boardRef = () => cyl(board.t, boardR, seatZ).subtract(union(
+  Array.from({ length: P.holes.n }, (_, i) => cyl(board.t + 1, P.holes.d / 2, seatZ - 0.5).translate([P.holes.r, 0, 0]).rotate([0, 0, holeAngle(i)])),
+))
+const ringRef = () => {
+  let r = cyl(ring.t, ring.d / 2, ringZ).subtract(cyl(ring.t + 1, ring.id / 2, ringZ - 0.5))
+  const ledR = (ring.d + ring.id) / 4
+  for (let i = 0; i < ring.n; i++) {
+    r = r.add(box(ring.led, ring.led, ring.ledH, ledR, 0, ringZ + ring.t).rotate([0, 0, (360 * i) / ring.n]))
+  }
+  return r
+}
+const batteryRef = () => box(battery.w, battery.t, battery.h, 0, 0, P.floor)
+const switchRef = () => union([
+  radial(swIn + S.fit, swFace - S.fit, S.l, swZ - S.w / 2, swZ + S.w / 2, 0),
+  radial(swFace - S.fit, P.R + 1.5, S.actW, swZ - S.actT / 2, swZ + S.actT / 2, 0).translate([0, -S.travel / 2, 0]),
+]).rotate([0, 0, S.angle])
+
+function toSTL(m: M): Buffer {
+  const { vertProperties: v, triVerts: t, numProp: n } = m.getMesh()
+  const tris = t.length / 3
+  const buf = Buffer.alloc(84 + tris * 50)
+  buf.writeUInt32LE(tris, 80)
+  let o = 84
+  for (let i = 0; i < tris; i++) {
+    const p = [0, 1, 2].map((k) => [0, 1, 2].map((c) => v[t[i * 3 + k] * n + c]))
+    const u = p[1].map((x, c) => x - p[0][c])
+    const w = p[2].map((x, c) => x - p[0][c])
+    const nx = u[1] * w[2] - u[2] * w[1], ny = u[2] * w[0] - u[0] * w[2], nz = u[0] * w[1] - u[1] * w[0]
+    const len = Math.hypot(nx, ny, nz) || 1
+    for (const x of [nx / len, ny / len, nz / len, ...p.flat()]) {
+      buf.writeFloatLE(x, o)
+      o += 4
+    }
+    o += 2
+  }
+  return buf
+}
+
+const parts: Record<string, M> = {
+  bottom: bottom(),
+  carrier: carrier(),
+  hoop: hoop(),
+  'ref-board': boardRef(),
+  'ref-ring': ringRef(),
+  'ref-battery': batteryRef(),
+  'ref-switch': switchRef(),
+}
+
+mkdirSync('stl', { recursive: true })
+const preview: Record<string, string> = {}
+for (const [name, m] of Object.entries(parts)) {
+  if (m.isEmpty()) {
+    throw new Error(`${name} is empty`)
+  }
+  const stl = toSTL(m)
+  writeFileSync(`stl/${name}.stl`, stl)
+  preview[name] = stl.toString('base64')
+  const bb = m.boundingBox()
+  console.log(name.padEnd(12), `${m.numTri()} tris`, `z ${bb.min[2].toFixed(1)}..${bb.max[2].toFixed(1)}`, `${(m.volume() / 1000).toFixed(1)} cm3`)
+}
+
+// print-ready: bottom flat side down, carrier flat side down, hoop upside down (top face on the bed)
+mkdirSync('print', { recursive: true })
+const onBed = (m: M) => {
+  const bb = m.boundingBox()
+  return m.translate([-(bb.min[0] + bb.max[0]) / 2, -(bb.min[1] + bb.max[1]) / 2, -bb.min[2]])
+}
+writeFileSync('print/bottom.stl', toSTL(onBed(parts.bottom)))
+writeFileSync('print/carrier.stl', toSTL(onBed(parts.carrier)))
+writeFileSync('print/hoop.stl', toSTL(onBed(parts.hoop.rotate([180, 0, 0]))))
+
+// the artifact host only serves known web types, so the preview loads the STLs from a .js file
+writeFileSync('preview-data.js', `window.STL = ${JSON.stringify(preview)}\n`)
+
+// check: nothing overlaps when assembled
+const pr = parts
+const pairs: [string, M, M][] = [
+  ['hoop vs bottom/carrier/ring', pr.hoop, union([pr.bottom, pr.carrier, pr['ref-ring']])],
+  ['carrier vs bottom/board/ring', pr.carrier, union([pr.bottom, pr['ref-board'], pr['ref-ring']])],
+  ['board vs bottom', pr['ref-board'], pr.bottom],
+  ['battery vs bottom', pr['ref-battery'], pr.bottom],
+  ['switch vs bottom/battery', pr['ref-switch'], union([pr.bottom, pr['ref-battery']])],
+]
+for (const [what, a, b] of pairs) {
+  const hit = a.intersect(b).volume()
+  if (hit > 0.001) {
+    throw new Error(`collision, ${what}: ${hit.toFixed(3)} mm3`)
+  }
+}
+// and everything is actually held: ledge under the board, carrier on it, hoop on the carrier, ring in the carrier
+const touch = (a: M, b: M) => a.intersect(b.translate([0, 0, 0.05])).volume() + a.intersect(b.translate([0, 0, -0.05])).volume() > 0
+const held: [string, M, M][] = [
+  ['board on ledge', pr['ref-board'], pr.bottom],
+  ['carrier on board', pr.carrier, pr['ref-board']],
+  ['hoop on carrier', pr.hoop, pr.carrier],
+  ['ring in carrier', pr['ref-ring'], pr.carrier],
+]
+for (const [what, a, b] of held) {
+  if (!touch(a, b)) {
+    throw new Error(`not touching: ${what}`)
+  }
+}
+console.log(`diameter ${(P.R * 2).toFixed(1)} mm, flat bottom Ø${(sphereR(0) * 2).toFixed(1)}, height ${hoopTop.toFixed(1)} mm (LEDs to ${(cTop + ring.ledH).toFixed(1)})`)
+console.log(`board z ${seatZ.toFixed(1)}..${boardTop.toFixed(1)}, ring z ${ringZ.toFixed(1)}..${cTop.toFixed(1)}, split z ${splitZ.toFixed(1)}, thread Ø${(crestR * 2).toFixed(1)} x ${T.pitch}, ${(T.len / T.pitch).toFixed(1)} turns`)
+console.log(`hoop wall at flange ${(sphereR(flangeTop) - nutR).toFixed(1)} mm`)
+console.log(`switch body face at r ${swFace.toFixed(1)}, slot ${(S.actW + S.travel + 0.6).toFixed(1)} x ${(S.actT + 0.6).toFixed(1)} at z ${swZ.toFixed(1)}`)
