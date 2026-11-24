@@ -9,7 +9,11 @@
 #define LED_COUNT 12
 
 // --- tuning knobs ---
-#define BRIGHTNESS 40     // 0..255
+#define BRIGHTNESS 26     // 0..255, ~10% of full
+#define FADE_IN_MS 500    // fade in time when waking up
+#define FADE_OUT_MS 200   // fade out time when going idle
+#define IDLE_MS 3000      // ring goes dark after this long without movement
+#define MOVE 30           // mV, ~5 deg - a change smaller than this counts as no movement
 #define FLIP_X true       // mirrors the direction: this ring is numbered clockwise, the sensor frame runs counterclockwise
 #define RING_OFFSET 70    // degrees: measured, USB side is at ~250 deg (after the flip) and LED 0 sits opposite it
 #define DEADZONE 40       // mV, ~0.12 g (~7 deg tilt) - below this the last LED stays on
@@ -22,6 +26,10 @@ Adafruit_NeoPixel ring(LED_COUNT, LED_PIN, NEO_GRB + NEO_KHZ800);
 float restX, restY;  // level-rest reading in mV, measured at power on
 int lit = -1;
 long vcc;  // board supply in mV
+float stillX, stillY;  // position at the last movement
+unsigned long movedAt;
+unsigned long lastLoop;
+float level = 1;  // fade, 0 = off, 1 = BRIGHTNESS
 
 // Measures the board supply by reading the internal bandgap against it. The sensor runs on its own steady 3.3 V
 // while the ADC reference (AVcc) follows USB or the battery, so raw counts drift with the supply - mV do not.
@@ -85,6 +93,24 @@ void loop() {
   // the axes read +g when pointing up, so (-x, -y) points to the low side
   lit = pickLed(-x, -y, lit, LED_COUNT, RING_OFFSET, DEADZONE, HYSTERESIS);
 
+  // ponytail: idle only blanks the ring, the board keeps running - sleep the MCU if battery life is still short
+  if (fabs(x - stillX) > MOVE || fabs(y - stillY) > MOVE) {
+    stillX = x;
+    stillY = y;
+    movedAt = millis();
+  }
+
+  // ponytail: the fade has only BRIGHTNESS steps (8-bit LEDs), so very low values look stepped
+  unsigned long now = millis();
+  unsigned long dt = now - lastLoop;
+  lastLoop = now;
+  if (now - movedAt < IDLE_MS) {
+    level = min(1.0f, level + dt / (float)FADE_IN_MS);
+  } else {
+    level = max(0.0f, level - dt / (float)FADE_OUT_MS);
+  }
+
+  ring.setBrightness(BRIGHTNESS * level + 0.5f);
   ring.clear();
   ring.setPixelColor(lit, color(lit));
   ring.show();
