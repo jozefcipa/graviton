@@ -20,10 +20,11 @@
 #define HYSTERESIS 6      // degrees past a sector edge before moving to the next LED
 #define SAMPLES 16        // ADC reads averaged per axis
 #define BANDGAP_MV 1100   // internal reference, 1.0-1.2 V per chip - only matters if Vcc in the log looks off
+#define REST_X 1662       // mV, sensor reading with the ball standing on its flat bottom (avg of 3 boots)
+#define REST_Y 1637       // re-measure with `just monitor` if the sensor, board or BANDGAP_MV changes
 
 Adafruit_NeoPixel ring(LED_COUNT, LED_PIN, NEO_GRB + NEO_KHZ800);
 
-float restX, restY;  // level-rest reading in mV, measured at power on
 int lit = -1;
 long vcc;  // board supply in mV
 float stillX, stillY;  // position at the last movement
@@ -57,18 +58,11 @@ void setup() {
   // DEFAULT = AVcc, readings are converted to mV with readVcc(), so USB, a full LiPo and a flat one
   // all give the same numbers.
   analogReference(DEFAULT);
-  Serial.begin(9600);
+  Serial.begin(57600);
 
   ring.begin();
   ring.setBrightness(BRIGHTNESS);
   ring.show();
-
-  // ponytail: calibrates the level point at power on, so switch it on while it stands on its flat bottom.
-  // Hardcode restX/restY from the serial log if that turns out annoying.
-  delay(300);  // let the accelerometer settle after power up
-  vcc = readVcc();
-  restX = readAxis(ACCEL_X, 256);
-  restY = readAxis(ACCEL_Y, 256);
 
   for (int i = 0; i < LED_COUNT; i++) {
     ring.setPixelColor(i, color(i));
@@ -84,8 +78,10 @@ uint32_t color(int led) {
 
 void loop() {
   vcc = readVcc();
-  float x = readAxis(ACCEL_X, SAMPLES) - restX;
-  float y = readAxis(ACCEL_Y, SAMPLES) - restY;
+  float rawX = readAxis(ACCEL_X, SAMPLES);
+  float rawY = readAxis(ACCEL_Y, SAMPLES);
+  float x = rawX - REST_X;
+  float y = rawY - REST_Y;
   if (FLIP_X) {
     x = -x;
   }
@@ -117,14 +113,10 @@ void loop() {
 
   Serial.print("vcc=");
   Serial.print(vcc);
-  Serial.print(" restX=");
-  Serial.print(restX);
-  Serial.print(" restY=");
-  Serial.print(restY);
-  Serial.print(" dx=");
-  Serial.print(x);
-  Serial.print(" dy=");
-  Serial.print(y);
+  Serial.print(" x=");
+  Serial.print(rawX);
+  Serial.print(" y=");
+  Serial.print(rawY);
   Serial.print(" led=");
   Serial.println(lit);
 

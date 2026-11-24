@@ -26,9 +26,9 @@ flash: build
     @test -n "{{port}}" || (echo "no board found, plug it in or pass port=/dev/cu.xxx" && exit 1)
     "{{cli}}" upload --fqbn {{fqbn}} --port {{port}} --input-dir {{build}} {{sketch}}
 
-# serial log (restX/restY, dx/dy, led) for tuning
+# serial log (vcc, x/y in mV, led) for tuning
 monitor:
-    "{{cli}}" monitor --port {{port}} --config baudrate=9600
+    "{{cli}}" monitor --port {{port}} --config baudrate=57600
 
 # list connected boards
 ports:
