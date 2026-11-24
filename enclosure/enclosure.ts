@@ -40,9 +40,10 @@ export const P = {
   shelf: { r: 20, t: 1.5 }, // ring shelf: inner radius (ring id is 17.5) and thickness
   keys: { angles: [105, 285], w: 3.5, h: 0.7 }, // bumps on the neck top, slots in the carrier
 
-  // C&K OS102011MA1QN1 mini slide switch (SparkFun COM-00102) - measure yours. Sits right under the thread,
-  // where the wall is vertical; top = gap between the body pocket and the shoulder
-  sw: { angle: 90, top: 1.5, l: 8.6, w: 4.4, d: 4.5, actW: 2, actT: 1.6, travel: 2, fit: 0.1, minWall: 1.2 },
+  // SPDT slide switch with an M2 mounting flange (datasheet: body 11.4 x 5.9, flange 19.4 x 4.8, actuator 3 x 3 x 6,
+  // 3.2 travel). Sits right under the thread, where the wall is vertical; top = gap between the body pocket and the shoulder.
+  // d = body depth from the flange top, flT = flange plate + its bosses, actH = actuator height above the flange
+  sw: { angle: 90, top: 1.5, l: 11.4, w: 5.9, d: 5.3, flL: 19.4, flW: 4.8, flT: 1.2, actW: 3, actT: 3, actH: 6, travel: 3.2, fit: 0.1, minWall: 1.2 },
 }
 
 const wasm = await Module()
@@ -118,15 +119,18 @@ function thread(root: number, z0: number, z1: number): M {
   return Manifold.extrude(new CrossSection([pts], 'EvenOdd'), h, Math.ceil((h / p) * 24), (360 * h) / p).translate([0, 0, z0])
 }
 
-// switch geometry: body face (towards the outside) sits as far out as the curved wall allows
+// switch geometry: flange top (towards the outside) sits as far out as the curved wall allows,
+// checked at the flange corners and at the body corners one flange thickness further in
 const S = P.sw
 const swHalfL = S.l / 2 + S.fit
 const swHalfW = S.w / 2 + S.fit
+const flHalfL = S.flL / 2 + S.fit
+const flHalfW = S.flW / 2 + S.fit
 const swZ = splitZ - S.top - swHalfW
-const swFace = Math.min(...[-1, 1].map((s) => {
-  const ro = sphereR(swZ + s * swHalfW)
-  return Math.sqrt(ro ** 2 - swHalfL ** 2) - S.minWall
-}))
+const swFace = Math.min(...[-1, 1].flatMap((s) => [
+  Math.sqrt(sphereR(swZ + s * flHalfW) ** 2 - flHalfL ** 2) - S.minWall,
+  Math.sqrt(sphereR(swZ + s * swHalfW) ** 2 - swHalfL ** 2) - S.minWall + S.flT,
+]))
 const swIn = swFace - S.d - S.fit // inner face of the body, where the pins come out
 const holeAngle = (i: number) => P.holes.offset + (360 * i) / P.holes.n
 // pie slice r0..r1, z0..z1 over the `through` petal holes, half a petal past the outer ones
@@ -187,9 +191,10 @@ function bottom(): M {
   // the frame's underside is a 45 deg cone so it prints without support
   const frameTop = swZ + swHalfW + 2
   const supportZ = swZ - swHalfW - 2
-  const frame = radial(swIn, P.R + 1, 2 * swHalfL + 4, 0, frameTop, 0).intersect(outer)
+  const frame = radial(swIn, P.R + 1, 2 * flHalfL + 4, 0, frameTop, 0).intersect(outer)
     .subtract(cyl(supportZ, swIn + supportZ, 0, swIn))
   const pocket = radial(swIn - 5, swFace, 2 * swHalfL, swZ - swHalfW, swZ + swHalfW, 0)
+    .add(radial(swIn - 5, swFace, 2 * flHalfL, swZ - flHalfW, swZ + flHalfW, 0))
   const slotL = S.actW + S.travel + 0.6
   const slot = radial(swFace - 0.1, P.R + 2, slotL, swZ - (S.actT + 0.6) / 2, swZ + (S.actT + 0.6) / 2, 0)
   b = b.add(frame.rotate([0, 0, S.angle])).subtract(pocket.add(slot).rotate([0, 0, S.angle]))
@@ -243,7 +248,8 @@ const ringRef = () => {
 const batteryRef = () => box(battery.w, battery.t, battery.h, 0, 0, P.floor)
 const switchRef = () => union([
   radial(swIn + S.fit, swFace - S.fit, S.l, swZ - S.w / 2, swZ + S.w / 2, 0),
-  radial(swFace - S.fit, P.R + 1.5, S.actW, swZ - S.actT / 2, swZ + S.actT / 2, 0).translate([0, -S.travel / 2, 0]),
+  radial(swFace - S.fit - S.flT, swFace - S.fit, S.flL, swZ - S.flW / 2, swZ + S.flW / 2, 0),
+  radial(swFace - S.fit, swFace - S.fit + S.actH, S.actW, swZ - S.actT / 2, swZ + S.actT / 2, 0).translate([0, -S.travel / 2, 0]),
 ]).rotate([0, 0, S.angle])
 
 function toSTL(m: M): Buffer {
