@@ -1,5 +1,5 @@
 // Graviton - lights the one NeoPixel on the low side of the ball, like a marble rolling around the ring.
-// Board: LilyPad Arduino 328 running at 16 MHz (arduino:avr:diecimila:cpu=atmega328),
+// Board: LilyPad Arduino 328 running at 16 MHz (PlatformIO board diecimilaatmega328),
 // accelerometer: ADXL335 breakout with its own 3.3 V supply (analog).
 #include <Arduino.h>
 #include "accel.h"
@@ -8,11 +8,11 @@
 #include "ring.h"
 #include "tilt.h"
 
-static int lit = -1;
+static int lit = NO_LED;
 static float stillX, stillY;  // tilt at the last movement
 static unsigned long movedAt;
 static unsigned long lastLoop;
-static float level = 1;  // fade, 0 = off, 1 = BRIGHTNESS
+static float level = 1;  // fade, 0 = off .. 1 = full BRIGHTNESS
 
 // Fades in while the ball moves, fades out IDLE_MS after it stops.
 // ponytail: idle only blanks the ring, the board keeps running - sleep the MCU if battery life is still short
@@ -46,7 +46,7 @@ static void logState(long vcc, bool low, const Tilt &t) {
 
 void setup() {
   analogReference(DEFAULT);  // AVcc, readings are converted to mV with the measured vcc
-  Serial.begin(57600);
+  Serial.begin(SERIAL_BAUD);
   ringBegin();
 }
 
@@ -66,5 +66,5 @@ void loop() {
   }
 
   logState(vcc, low, t);
-  delay(20);
+  delay(LOOP_MS);
 }
