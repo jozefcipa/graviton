@@ -12,7 +12,7 @@ A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always 
 | ADXL335 3-axis analog accelerometer breakout | has its own 3.3 V regulator, only X and Y are used |
 | 12 LED NeoPixel ring (WS2812, GRB) | 50 mm outer diameter |
 | 952030 LiPo battery | 3.7 V, stands upright in the ball |
-| C&K OS102011MA1QN1 mini slide switch | power switch on the side of the ball |
+| SPDT slide switch with M2 mounting flange (19.4 mm, 15 mm hole spacing) + 2x M2x3 self-tapping screws | power switch on the side of the ball |
 | FTDI USB serial adapter | for flashing and the serial log |
 
 ### Wiring
@@ -30,7 +30,7 @@ NeoPixel DIN     ──> 6
 
 A parametric model in [`enclosure/enclosure.ts`](enclosure/enclosure.ts), built with [manifold-3d](https://github.com/elalish/manifold). Three printed parts, no glue except for the ring:
 
-- **bottom** - the ball with a flat base, a sleeve for the battery, a pocket for the switch and a threaded neck with a ledge and pegs that hold the LilyPad
+- **bottom** - the ball with a flat base, a sleeve for the battery, a flat plate the switch screws onto and a threaded neck with a ledge and pegs that hold the LilyPad
 - **carrier** - sits on the board, keyed to the neck so it cannot turn, the ring is glued onto its shelf
 - **hoop** - a threaded collar that clamps the carrier down
 

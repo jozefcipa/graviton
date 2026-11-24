@@ -41,9 +41,14 @@ export const P = {
   keys: { angles: [105, 285], w: 3.5, h: 0.7 }, // bumps on the neck top, slots in the carrier
 
   // SPDT slide switch with an M2 mounting flange (datasheet: body 11.4 x 5.9, flange 19.4 x 4.8, actuator 3 x 3 x 6,
-  // 3.2 travel). Sits right under the thread, where the wall is vertical; top = gap between the body pocket and the shoulder.
-  // d = body depth from the flange top, flT = flange plate + its bosses, actH = actuator height above the flange
-  sw: { angle: 90, top: 1.5, l: 11.4, w: 5.9, d: 5.3, flL: 19.4, flW: 4.8, flT: 1.2, actW: 3, actT: 3, actH: 6, travel: 3.2, fit: 0.1, minWall: 1.2 },
+  // 3.2 travel). The flange screws flat against a plate on the inside of the wall (2x M2x3 self-tapping, 15 apart).
+  // Sits right under the thread; top = gap between the body clearance and the shoulder.
+  // d = body depth from the flange top, flT = flange plate + its bosses, actH = actuator height above the flange,
+  // stickOut = how far the actuator tip pokes out of the ball, skin = wall left beyond the blind screw holes
+  sw: {
+    angle: 90, top: 1.5, l: 11.4, w: 5.9, d: 5.3, flL: 19.4, flW: 4.8, flT: 1.2, actW: 3, actT: 3, actH: 6, travel: 3.2,
+    fit: 0.3, minWall: 1.2, stickOut: 1.5, screw: { d: 1.6, spacing: 15 }, skin: 0.8, plateMargin: 2,
+  },
 }
 
 const wasm = await Module()
@@ -119,19 +124,21 @@ function thread(root: number, z0: number, z1: number): M {
   return Manifold.extrude(new CrossSection([pts], 'EvenOdd'), h, Math.ceil((h / p) * 24), (360 * h) / p).translate([0, 0, z0])
 }
 
-// switch geometry: flange top (towards the outside) sits as far out as the curved wall allows,
-// checked at the flange corners and at the body corners one flange thickness further in
+// switch geometry: swFace = the flat plate face the flange top screws against. Set so the actuator pokes out by
+// stickOut, but never so far out that the flange corners get closer than minWall to the outside
 const S = P.sw
 const swHalfL = S.l / 2 + S.fit
 const swHalfW = S.w / 2 + S.fit
 const flHalfL = S.flL / 2 + S.fit
 const flHalfW = S.flW / 2 + S.fit
 const swZ = splitZ - S.top - swHalfW
-const swFace = Math.min(...[-1, 1].flatMap((s) => [
-  Math.sqrt(sphereR(swZ + s * flHalfW) ** 2 - flHalfL ** 2) - S.minWall,
-  Math.sqrt(sphereR(swZ + s * swHalfW) ** 2 - swHalfL ** 2) - S.minWall + S.flT,
-]))
+const swFace = Math.min(
+  sphereR(swZ) + S.stickOut - S.actH,
+  ...[-1, 1].map((s) => Math.sqrt(sphereR(swZ + s * flHalfW) ** 2 - flHalfL ** 2) - S.minWall),
+)
 const swIn = swFace - S.d - S.fit // inner face of the body, where the pins come out
+// blind screw holes: as deep as the plate allows at the hole, minus the skin
+const screwDepth = Math.sqrt(sphereR(swZ) ** 2 - (S.screw.spacing / 2) ** 2) - swFace - S.skin
 const holeAngle = (i: number) => P.holes.offset + (360 * i) / P.holes.n
 // pie slice r0..r1, z0..z1 over the `through` petal holes, half a petal past the outer ones
 const cableSector = (r0: number, r1: number, z0: number, z1: number) => {
@@ -187,17 +194,22 @@ function bottom(): M {
     .subtract(box(iw, it, H.h + 2, 0, 0, P.floor))
     .subtract(box(iw - 8, it + H.wall * 2 + 2, H.h, 0, 0, P.floor + 3)))
 
-  // switch: a frame grown out of the wall, a press-fit pocket open towards the inside, and the actuator slot through the wall
-  // the frame's underside is a 45 deg cone so it prints without support
-  const frameTop = swZ + swHalfW + 2
-  const supportZ = swZ - swHalfW - 2
-  const frame = radial(swIn, P.R + 1, 2 * flHalfL + 4, 0, frameTop, 0).intersect(outer)
-    .subtract(cyl(supportZ, swIn + supportZ, 0, swIn))
-  const pocket = radial(swIn - 5, swFace, 2 * swHalfL, swZ - swHalfW, swZ + swHalfW, 0)
-    .add(radial(swIn - 5, swFace, 2 * flHalfL, swZ - flHalfW, swZ + flHalfW, 0))
+  // switch: a plate grown out of the wall with a flat face the flange screws against, the actuator slot and two
+  // blind M2 pilot holes through it, and room inside for the body, flange and pins (open towards the inside, so the
+  // switch goes in from there). The plate's underside is a flat 45 deg chamfer so it prints without support.
+  const plateTop = Math.min(splitZ, swZ + swHalfW + S.plateMargin)
+  const plateBot = swZ - swHalfW - S.plateMargin
+  const plateW = 2 * flHalfL + 2 * S.plateMargin
+  const plate = Manifold.extrude(new CrossSection([[
+    [swFace, plateTop], [swFace, plateBot], [swFace + plateBot, 0], [P.R + 1, 0], [P.R + 1, plateTop],
+  ]], 'EvenOdd'), plateW).translate([0, 0, -plateW / 2]).rotate([90, 0, 0]).intersect(outer)
+  const room = radial(swIn - 10, swFace, 2 * swHalfL, swZ - swHalfW, swZ + swHalfW, 0)
+    .add(radial(swIn - 10, swFace, 2 * flHalfL, swZ - flHalfW, swZ + flHalfW, 0))
   const slotL = S.actW + S.travel + 0.6
   const slot = radial(swFace - 0.1, P.R + 2, slotL, swZ - (S.actT + 0.6) / 2, swZ + (S.actT + 0.6) / 2, 0)
-  b = b.add(frame.rotate([0, 0, S.angle])).subtract(pocket.add(slot).rotate([0, 0, S.angle]))
+  const screws = union([-1, 1].map((s) => Manifold.cylinder(screwDepth + 0.1, S.screw.d / 2, S.screw.d / 2, 24)
+    .rotate([0, 90, 0]).translate([swFace - 0.1, (s * S.screw.spacing) / 2, swZ])))
+  b = b.add(plate.rotate([0, 0, S.angle])).subtract(union([room, slot, screws]).rotate([0, 0, S.angle]))
   return b
 }
 
@@ -247,9 +259,9 @@ const ringRef = () => {
 }
 const batteryRef = () => box(battery.w, battery.t, battery.h, 0, 0, P.floor)
 const switchRef = () => union([
-  radial(swIn + S.fit, swFace - S.fit, S.l, swZ - S.w / 2, swZ + S.w / 2, 0),
-  radial(swFace - S.fit - S.flT, swFace - S.fit, S.flL, swZ - S.flW / 2, swZ + S.flW / 2, 0),
-  radial(swFace - S.fit, swFace - S.fit + S.actH, S.actW, swZ - S.actT / 2, swZ + S.actT / 2, 0).translate([0, -S.travel / 2, 0]),
+  radial(swFace - S.d, swFace - 0.01, S.l, swZ - S.w / 2, swZ + S.w / 2, 0),
+  radial(swFace - S.flT, swFace - 0.01, S.flL, swZ - S.flW / 2, swZ + S.flW / 2, 0),
+  radial(swFace - 0.01, swFace + S.actH, S.actW, swZ - S.actT / 2, swZ + S.actT / 2, 0).translate([0, -S.travel / 2, 0]),
 ]).rotate([0, 0, S.angle])
 
 function toSTL(m: M): Buffer {
@@ -340,4 +352,7 @@ for (const [what, a, b] of held) {
 console.log(`diameter ${(P.R * 2).toFixed(1)} mm, flat bottom Ø${(sphereR(0) * 2).toFixed(1)}, height ${hoopTop.toFixed(1)} mm (LEDs to ${(cTop + ring.ledH).toFixed(1)})`)
 console.log(`board z ${seatZ.toFixed(1)}..${boardTop.toFixed(1)}, ring z ${ringZ.toFixed(1)}..${cTop.toFixed(1)}, split z ${splitZ.toFixed(1)}, thread Ø${(crestR * 2).toFixed(1)} x ${T.pitch}, ${(T.len / T.pitch).toFixed(1)} turns`)
 console.log(`hoop wall at flange ${(sphereR(flangeTop) - nutR).toFixed(1)} mm`)
-console.log(`switch body face at r ${swFace.toFixed(1)}, slot ${(S.actW + S.travel + 0.6).toFixed(1)} x ${(S.actT + 0.6).toFixed(1)} at z ${swZ.toFixed(1)}`)
+console.log(`switch plate face at r ${swFace.toFixed(1)}, actuator out ${(swFace + S.actH - sphereR(swZ)).toFixed(1)} mm, slot ${(S.actW + S.travel + 0.6).toFixed(1)} x ${(S.actT + 0.6).toFixed(1)} at z ${swZ.toFixed(1)}, M2 holes ${screwDepth.toFixed(1)} deep`)
+if (screwDepth < 2.5) {
+  throw new Error(`switch screw holes only ${screwDepth.toFixed(1)} mm deep`)
+}
