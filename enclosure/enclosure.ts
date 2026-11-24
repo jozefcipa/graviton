@@ -24,7 +24,7 @@ export const P = {
   through: [8, 9, 10], // no ledge under these holes, cables pass down through them into the ball
   ring: { d: 50, id: 35, t: 1.6, led: 5, ledH: 1.6, n: 12 }, // NeoPixel ring, LEDs at 0, 30, 60... deg
   clear: 4, // space between the board top and the ring underside (accelerometer, header, wires)
-  battery: { t: 9.5, w: 20, h: 30 }, // 952030 LiPo, stands upright with the wires on top
+  battery: { t: 10, w: 20, h: 31 }, // 952030 LiPo, stands upright with the wires on top
   holder: { wall: 1.5, h: 12, fit: 0.4 },
   wireGap: 5, // space between the battery top and the board underside
 
