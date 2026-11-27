@@ -84,6 +84,7 @@ const cInR = boardR - P.contact // carrier inner radius at the board
 const pocketR = ring.d / 2 + P.ringFit
 const tubeOut = pocketR + P.tube
 const flangeTop = boardTop + P.flange
+const flangeR = rootR // under the nut's minor radius (rootR + fit), so the hoop passes over it
 const ringZ = boardTop + P.clear // ring underside
 const cTop = ringZ + ring.t // carrier top = ring top
 const lipInR = tubeOut + P.fit
@@ -214,18 +215,19 @@ function bottom(): M {
 }
 
 function carrier(): M {
-  // profile: contact annulus on the board, flange over the neck, wide shelf the ring is glued to (45 deg underside,
+  // profile: contact annulus on the board, flange over the neck (only out to the thread root, so the hoop's thread
+  // slides down past it while screwing on), wide shelf the ring is glued to (45 deg underside,
   // prints without support), shallow pocket that centres the ring
   const shelfUnder = ringZ - P.shelf.t
   const chamferZ = Math.max(boardTop, shelfUnder - (cInR - P.shelf.r))
   let c = revolve([
-    [cInR, boardTop], [crestR, boardTop], [crestR, flangeTop], [tubeOut, flangeTop], [tubeOut, cTop],
+    [cInR, boardTop], [flangeR, boardTop], [flangeR, flangeTop], [tubeOut, flangeTop], [tubeOut, cTop],
     [pocketR, cTop], [pocketR, ringZ], [P.shelf.r, ringZ], [P.shelf.r, shelfUnder], [P.shelf.r + shelfUnder - chamferZ, chamferZ],
     ...(chamferZ > boardTop ? [[cInR, chamferZ] as [number, number]] : []),
   ])
   // key slots for the neck bumps
   for (const a of P.keys.angles) {
-    c = c.subtract(radial(boreR + 0.1, rootR - 0.3, P.keys.w + 0.6, boardTop - 1, boardTop + P.keys.h + 0.3, a))
+    c = c.subtract(radial(boreR + 0.1, flangeR + 1, P.keys.w + 0.6, boardTop - 1, boardTop + P.keys.h + 0.3, a))
   }
   // same cable sector as the ledge, through the shelf, so the ring wires go straight down to the petal holes.
   // The tube and flange stay whole, so the carrier is still one ring.
@@ -334,6 +336,14 @@ for (const [what, a, b] of pairs) {
   const hit = a.intersect(b).volume()
   if (hit > 0.001) {
     throw new Error(`collision, ${what}: ${hit.toFixed(3)} mm3`)
+  }
+}
+// and the hoop can be screwed on: walk it up its helix until it is clear of the carrier flange
+const fixed = union([pr.bottom, pr.carrier])
+for (let dz = 0.25; dz < flangeTop - hoopBottom + 0.5; dz += 0.25) {
+  const hit = pr.hoop.rotate([0, 0, (360 * dz) / T.pitch]).translate([0, 0, dz]).intersect(fixed).volume()
+  if (hit > 0.001) {
+    throw new Error(`hoop jams ${dz.toFixed(2)} mm above its seat: ${hit.toFixed(3)} mm3`)
   }
 }
 // and everything is actually held: ledge under the board, carrier on it, hoop on the carrier, ring in the carrier
