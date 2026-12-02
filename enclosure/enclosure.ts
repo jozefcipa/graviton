@@ -2,7 +2,7 @@
 // Run: node enclosure.ts
 //
 // Three printed parts, no glue:
-//   bottom  - ball with flat bottom, battery sleeve, switch pocket, threaded neck with a ledge + 4 pegs for the LilyPad
+//   bottom  - ball with flat bottom, battery sleeve, switch pocket, threaded neck with a ledge + 2 pegs for the LilyPad
 //   carrier - sits on the board, keyed to the neck so it never turns, clamps the board, the ring is glued onto its shelf
 //   hoop    - plain threaded collar, presses the carrier flange down
 // The ring and the board never rotate against each other, so the wires between them never twist.
@@ -20,8 +20,10 @@ export const P = {
   board: { d: 50, t: 1.6 }, // LilyPad Arduino 328 main board
   // sewing petal holes, evenly spaced, hole 0 at +x (rotate with `offset` to match your board)
   holes: { n: 22, r: 22.5, d: 2.6, offset: 0 },
-  pegs: { d: 2.2, idx: [0, 6, 11, 17], above: 0.8 }, // pegs through these petal holes - pick petals without solder blobs
-  through: [8, 9, 10], // no ledge under these holes, cables pass down through them into the ball
+  // pegs through these petal holes - pick petals without solder blobs. Not opposite, so the board only fits one way.
+  // With hole 0 at the middle FTDI header petal: 3 = D3, 13 = D11, clear of the header and the +/-/D5/A0/A1 wires
+  pegs: { d: 2.4, idx: [3, 13], above: 0.8 }, // d = hole d minus 0.2 clearance
+  through: [8, 9, 10], // no ledge under these holes (and the opposite 3), cables pass down through them into the ball; the carrier is cut only over these
   ring: { d: 50, id: 35, t: 1.6, led: 5, ledH: 1.6, n: 12 }, // NeoPixel ring, LEDs at 0, 30, 60... deg
   clear: 4, // space between the board top and the ring underside (accelerometer, header, wires)
   battery: { t: 10, w: 20, h: 31 }, // 952030 LiPo, stands upright with the wires on top
@@ -38,16 +40,16 @@ export const P = {
   tube: 1, // wall of the ring holder, also the snap arm thickness
   ringFit: 0.15,
   shelf: { r: 20, t: 1.5 }, // ring shelf: inner radius (ring id is 17.5) and thickness
-  keys: { angles: [105, 285], w: 3.5, h: 0.7 }, // bumps on the neck top, slots in the carrier
+  keys: { angles: [105, 285], w: 3.5, h: 1.5 }, // bumps on the neck top, slots open through the carrier flange
 
   // SPDT slide switch with an M2 mounting flange (datasheet: body 11.4 x 5.9, flange 19.4 x 4.8, actuator 3 x 3 x 6,
   // 3.2 travel). The flange screws flat against a plate on the inside of the wall (2x M2x3 self-tapping, 15 apart).
   // Sits right under the thread; top = gap between the body clearance and the shoulder.
   // d = body depth from the flange top, flT = flange plate + its bosses, actH = actuator height above the flange,
-  // stickOut = how far the actuator tip pokes out of the ball, skin = wall left beyond the blind screw holes
+  // slotFit = actuator slot height minus actT, stickOut = how far the actuator tip pokes out of the ball, skin = wall left beyond the blind screw holes
   sw: {
     angle: 90, top: 1.5, l: 11.4, w: 5.9, d: 5.3, flL: 19.4, flW: 4.8, flT: 1.2, actW: 3, actT: 3, actH: 6, travel: 3.2,
-    fit: 0.3, minWall: 1.2, stickOut: 1.5, screw: { d: 1.6, spacing: 15 }, skin: 0.8, plateMargin: 2,
+    fit: 0.3, slotFit: 1.6, minWall: 1.2, stickOut: 1.5, screw: { d: 1.6, spacing: 15 }, skin: 0.8, plateMargin: 2,
   },
 }
 
@@ -172,8 +174,9 @@ function bottom(): M {
     [boreR, neckTop + 5], [0, neckTop + 5],
   ]))
 
-  // no ledge under the cable holes: a sector of the ledge is cut away, half a petal past the outer holes
-  b = b.subtract(cableSector(ledgeR - 1, boreR, seatZ - ledgeH - P.seat - P.fit - 0.5, seatZ + 0.01))
+  // no ledge under the cable holes: a sector of the ledge is cut away, half a petal past the outer holes, and the same on the opposite side
+  const sector = cableSector(ledgeR - 1, boreR, seatZ - ledgeH - P.seat - P.fit - 0.5, seatZ + 0.01)
+  b = b.subtract(sector.add(sector.rotate([0, 0, 180])))
 
   // pegs through the petal holes, pointed tip so the board finds them
   const { pegs } = P
@@ -207,7 +210,7 @@ function bottom(): M {
   const room = radial(swIn - 10, swFace, 2 * swHalfL, swZ - swHalfW, swZ + swHalfW, 0)
     .add(radial(swIn - 10, swFace, 2 * flHalfL, swZ - flHalfW, swZ + flHalfW, 0))
   const slotL = S.actW + S.travel + 0.6
-  const slot = radial(swFace - 0.1, P.R + 2, slotL, swZ - (S.actT + 0.6) / 2, swZ + (S.actT + 0.6) / 2, 0)
+  const slot = radial(swFace - 0.1, P.R + 2, slotL, swZ - (S.actT + S.slotFit) / 2, swZ + (S.actT + S.slotFit) / 2, 0)
   const screws = union([-1, 1].map((s) => Manifold.cylinder(screwDepth + 0.1, S.screw.d / 2, S.screw.d / 2, 24)
     .rotate([0, 90, 0]).translate([swFace - 0.1, (s * S.screw.spacing) / 2, swZ])))
   b = b.add(plate.rotate([0, 0, S.angle])).subtract(union([room, slot, screws]).rotate([0, 0, S.angle]))
@@ -227,7 +230,7 @@ function carrier(): M {
   ])
   // key slots for the neck bumps
   for (const a of P.keys.angles) {
-    c = c.subtract(radial(boreR + 0.1, flangeR + 1, P.keys.w + 0.6, boardTop - 1, boardTop + P.keys.h + 0.3, a))
+    c = c.subtract(radial(boreR + 0.1, flangeR + 1, P.keys.w + 0.6, boardTop - 1, flangeTop + 0.01, a))
   }
   // same cable sector as the ledge, through the shelf, so the ring wires go straight down to the petal holes.
   // The tube and flange stay whole, so the carrier is still one ring.
@@ -362,7 +365,7 @@ for (const [what, a, b] of held) {
 console.log(`diameter ${(P.R * 2).toFixed(1)} mm, flat bottom Ø${(sphereR(0) * 2).toFixed(1)}, height ${hoopTop.toFixed(1)} mm (LEDs to ${(cTop + ring.ledH).toFixed(1)})`)
 console.log(`board z ${seatZ.toFixed(1)}..${boardTop.toFixed(1)}, ring z ${ringZ.toFixed(1)}..${cTop.toFixed(1)}, split z ${splitZ.toFixed(1)}, thread Ø${(crestR * 2).toFixed(1)} x ${T.pitch}, ${(T.len / T.pitch).toFixed(1)} turns`)
 console.log(`hoop wall at flange ${(sphereR(flangeTop) - nutR).toFixed(1)} mm`)
-console.log(`switch plate face at r ${swFace.toFixed(1)}, actuator out ${(swFace + S.actH - sphereR(swZ)).toFixed(1)} mm, slot ${(S.actW + S.travel + 0.6).toFixed(1)} x ${(S.actT + 0.6).toFixed(1)} at z ${swZ.toFixed(1)}, M2 holes ${screwDepth.toFixed(1)} deep`)
+console.log(`switch plate face at r ${swFace.toFixed(1)}, actuator out ${(swFace + S.actH - sphereR(swZ)).toFixed(1)} mm, slot ${(S.actW + S.travel + 0.6).toFixed(1)} x ${(S.actT + S.slotFit).toFixed(1)} at z ${swZ.toFixed(1)}, M2 holes ${screwDepth.toFixed(1)} deep`)
 if (screwDepth < 2.5) {
   throw new Error(`switch screw holes only ${screwDepth.toFixed(1)} mm deep`)
 }
