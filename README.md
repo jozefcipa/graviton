@@ -17,14 +17,7 @@ A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always 
 
 ### Wiring
 
-```
-LiPo + ── switch ──> LilyPad +  ──> accelerometer VCC, NeoPixel +
-LiPo − ────────────> LilyPad −  ──> accelerometer GND, NeoPixel −
-
-accelerometer X  ──> a0
-accelerometer Y  ──> a1
-NeoPixel DIN     ──> 6
-```
+![Wiring schematic](docs/wiring.svg)
 
 ## Enclosure
 
@@ -108,7 +101,7 @@ So the sensor is effectively measured against the fixed bandgap, and the same ti
 
 The flat reading (`REST_X`, `REST_Y` in `config.h`, measured on the assembled ball) is subtracted to get the tilt, then [`pickLed()`](firmware/lib/tilt/tilt.cpp) turns it into an LED index:
 
-1. **Angle** - `atan2(y, x)` gives the tilt direction in degrees. `RING_OFFSET` rotates it so LED 0 ends up at 0°, and `FLIP_X` mirrors it because the ring is numbered clockwise while the sensor's angles run counterclockwise.
+1. **Angle** - `atan2(y, x)` gives the tilt direction in degrees. `RING_OFFSET` rotates it so LED 0 ends up at 0°, and `FLIP_X` mirrors it when the ring and the sensor's angles turn opposite ways. On this ball the sensor is mounted upside down, which already mirrors it, so `FLIP_X` is off.
 2. **Sector** - 12 LEDs split the circle into 30° sectors, the angle is rounded to the nearest LED centre.
 3. **Deadzone** - below ~7° of tilt (40 mV) the direction is mostly noise, so the lit LED stays where it is. Exactly one LED is always lit, it never flickers around while the ball stands still.
 4. **Hysteresis** - the LED only moves on once the tilt is 6° past the edge of its sector, so it does not flicker between two neighbours on the boundary.
@@ -133,7 +126,7 @@ On this board the bandgap reads about 3 % high (5209 mV on 5 V USB), so 3600 mea
 The values in `firmware/src/config.h` are measured on this ball. With a different sensor, board or a re-glued ring:
 
 - **Flat point** - stand the ball on its flat bottom, run `just monitor` and put the `x` / `y` values into `REST_X` / `REST_Y`.
-- **Ring orientation** - tilt the ball towards the USB port, then away, left and right, and note `x` / `y` for each. The direction (−x, −y) of the USB-down reading gives the angle of the USB side, `RING_OFFSET` is that angle plus the angle between the USB side and LED 0. If left and right come out swapped, toggle `FLIP_X`.
+- **Ring orientation** - tilt the ball firmly (~45°) towards the USB LED and note `x` / `y`, then towards the LED opposite it. The difference of the two readings points along the ring without depending on the flat point: the angle of (−Δx, −Δy) minus the USB LED index × 30° is `RING_OFFSET`. Then tilt a quarter turn away in the startup wipe direction, if the light ends up on the other side, toggle `FLIP_X`. Fine-tune by eye in 30° steps (one LED), and set `LOW_BATTERY_LED` to the `led` logged while tilted towards the USB port.
 - **Low battery** - measure the USB voltage with a multimeter, compare with the `vcc` in the log and scale `LOW_BATTERY_MV` by the same ratio.
 
 The serial log prints one line per loop:
