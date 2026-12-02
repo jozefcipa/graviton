@@ -1,6 +1,6 @@
 # Graviton
 
-A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always the one on the **lowest side**, so tilting the ball rolls the light around the ring like a marble. When the ball is left alone, the light fades out. When the battery gets low, the LED at the USB port blinks red.
+A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always the one on the **lowest side**, so tilting the ball rolls the light around the ring like a marble. When the ball is left alone, the light fades out. When the battery gets low, the LED at the USB port blinks red three times and the ball switches itself off.
 
 **[Interactive 3D preview of the enclosure](https://claude.ai/artifact/LJ2UN4dFDSs1xzoUdo3Hxf)**
 
@@ -124,7 +124,7 @@ The fade scales the ring brightness. The LEDs have 8-bit PWM, so a fade has as m
 
 ### 5. Low battery
 
-The measured Vcc is the LiPo voltage, since the board has no regulator. It is smoothed with a running average over ~1 s, so short dips when the LEDs switch on do not count. Below 3600 mV the ring switches to low battery mode: only the LED at the USB port flashes red, 150 ms once per second. Above 3700 mV it goes back to normal. The 100 mV gap stops it from flipping back and forth around the threshold.
+The measured Vcc is the LiPo voltage, since the board has no regulator. It is smoothed with a running average over ~1 s, so short dips when the LEDs switch on do not count. Below 3600 mV, during use or right after switching on, the LED at the USB port blinks red three times, then the ring turns off and the MCU goes into power-down sleep. Nothing wakes it except a reset or switching the ball off and on, so a ball left switched on does not drain the LiPo into deep discharge. Switching it back on with a still low battery only blinks red again. The dark NeoPixels and the sensor's regulator still draw a few mA in sleep, so charge it soon or switch it off.
 
 On this board the bandgap reads about 3 % high (5209 mV on 5 V USB), so 3600 measured is about 3.5 V real, the last ~5-10 % of the battery and about where the sensor's own regulator starts to drop out.
 
@@ -139,10 +139,10 @@ The values in `firmware/src/config.h` are measured on this ball. With a differen
 The serial log prints one line per loop:
 
 ```
-vcc=5209 low=0 x=1644.68 y=1624.31 led=2
+vcc=5209 x=1644.68 y=1624.31 led=2
 ```
 
-`vcc` is the measured supply in mV, `low` the low battery flag, `x` / `y` the sensor output in mV (before subtracting the flat point) and `led` the lit LED.
+`vcc` is the measured supply in mV, `x` / `y` the sensor output in mV (before subtracting the flat point) and `led` the lit LED.
 
 To try the low battery mode on USB, force the threshold above the USB voltage:
 

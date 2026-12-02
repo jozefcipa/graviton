@@ -15,6 +15,9 @@ static uint32_t color(int led) {
 void ringBegin() {
   ring.begin();
   ring.setBrightness(BRIGHTNESS);
+}
+
+void ringWipe() {
   for (int i = 0; i < LED_COUNT; i++) {
     ring.setPixelColor(i, color(i));
     ring.show();
@@ -31,11 +34,15 @@ void ringShow(int led, float level) {
   ring.show();
 }
 
-void ringLowBattery(unsigned long now) {
+void ringLowBattery() {
   ring.setBrightness(BRIGHTNESS);
-  ring.clear();
-  if (now % BLINK_PERIOD_MS < BLINK_ON_MS) {
+  for (int i = 0; i < LOW_BATTERY_BLINKS; i++) {
+    ring.clear();
     ring.setPixelColor(LOW_BATTERY_LED, LOW_BATTERY_COLOR);
+    ring.show();
+    delay(BLINK_MS);
+    ring.clear();
+    ring.show();
+    delay(BLINK_MS);
   }
-  ring.show();
 }

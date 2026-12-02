@@ -35,13 +35,12 @@ constexpr float REST_Y = 1637;          // re-measure with `just monitor` if the
 
 // --- battery ---
 #ifndef LOW_BATTERY_MV
-#define LOW_BATTERY_MV 3600             // vcc as logged - this board's vcc reads ~3% high (5209 on 5 V USB)
+#define LOW_BATTERY_MV 3600             // vcc as logged, ~3.5 V real (this board's vcc reads ~3% high, 5209 on 5 V USB)
 #endif
-constexpr long BATTERY_OK_MV = LOW_BATTERY_MV + 100;  // hysteresis, so it does not flip back on a voltage bump
 // Weight of each new vcc sample in the running average: 1/20, so it averages over the last ~20 loops (~1 s).
 // The LEDs pull the battery down in short dips, which must not trigger the low battery mode on their own.
 constexpr float VCC_SMOOTHING = 0.05f;
 constexpr int LOW_BATTERY_LED = 6;      // the LED at the USB port, where it gets charged
 constexpr uint32_t LOW_BATTERY_COLOR = 0xFF0000;    // red, packed 0xRRGGBB
-constexpr unsigned long BLINK_PERIOD_MS = 1000;     // one low battery blink per second
-constexpr unsigned long BLINK_ON_MS = 150;          // short flash, so the blinking itself barely drains the battery
+constexpr int LOW_BATTERY_BLINKS = 3;              // red blinks before powering down
+constexpr unsigned long BLINK_MS = 300;             // each blink is on this long, then off this long

@@ -31,11 +31,9 @@ static float fade(const Tilt &t, unsigned long now) {
   return max(0.0f, level - dt / (float)FADE_OUT_MS);
 }
 
-static void logState(long vcc, bool low, const Tilt &t) {
+static void logState(long vcc, const Tilt &t) {
   Serial.print("vcc=");
   Serial.print(vcc);
-  Serial.print(" low=");
-  Serial.print(low);
   Serial.print(" x=");
   Serial.print(t.rawX);
   Serial.print(" y=");
@@ -44,27 +42,40 @@ static void logState(long vcc, bool low, const Tilt &t) {
   Serial.println(lit);
 }
 
+// Low battery: blink red, then sleep for good so the LiPo is not drained into deep discharge.
+// ponytail: the dark NeoPixels and the sensor's regulator still draw a few mA in sleep, the battery's own
+// protection circuit is the last line - switch them off with a MOSFET if the ball is left on for days
+static void checkBattery(long vcc) {
+  if (!batteryLow(vcc)) {
+    return;
+  }
+  ringLowBattery();
+  Serial.print("vcc=");
+  Serial.print(vcc);
+  Serial.println(" battery low, powering down");
+  Serial.flush();
+  powerDown();
+}
+
 void setup() {
   analogReference(DEFAULT);  // AVcc, readings are converted to mV with the measured vcc
   Serial.begin(SERIAL_BAUD);
   ringBegin();
+  checkBattery(readVcc());  // before the wipe, so turning on with a low battery only blinks red
+  ringWipe();
 }
 
 void loop() {
   unsigned long now = millis();
   long vcc = readVcc();
-  bool low = batteryLow(vcc);
+  checkBattery(vcc);
   Tilt t = readTilt(vcc);
 
-  if (low) {
-    ringLowBattery(now);
-  } else {
-    // the axes read +g when pointing up, so (-x, -y) points to the low side
-    lit = pickLed(-t.x, -t.y, lit, LED_COUNT, RING_OFFSET, DEADZONE, HYSTERESIS);
-    level = fade(t, now);
-    ringShow(lit, level);
-  }
+  // the axes read +g when pointing up, so (-x, -y) points to the low side
+  lit = pickLed(-t.x, -t.y, lit, LED_COUNT, RING_OFFSET, DEADZONE, HYSTERESIS);
+  level = fade(t, now);
+  ringShow(lit, level);
 
-  logState(vcc, low, t);
+  logState(vcc, t);
   delay(LOOP_MS);
 }
