@@ -11,7 +11,7 @@ A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always 
 | LilyPad Arduino 328 main board | runs at **16 MHz** with the Duemilanove bootloader (not the stock 8 MHz LilyPad one) |
 | ADXL335 3-axis analog accelerometer breakout | has its own 3.3 V regulator, only X and Y are used |
 | 12 LED NeoPixel ring (WS2812, GRB) | 50 mm outer diameter |
-| 952030 LiPo battery | 3.7 V, stands upright in the ball |
+| 952030 LiPo battery | 3.7 V, lies flat on the floor of the ball |
 | SPDT slide switch with M2 mounting flange (19.4 mm, 15 mm hole spacing) + 2x M2x3 self-tapping screws | power switch on the side of the ball |
 | FTDI USB serial adapter | for flashing and the serial log |
 
@@ -21,19 +21,21 @@ A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always 
 
 ## Enclosure
 
-A parametric model in [`enclosure/enclosure.ts`](enclosure/enclosure.ts), built with [manifold-3d](https://github.com/elalish/manifold). Three printed parts, no glue except for the ring:
+A parametric model in [`enclosure/generator/enclosure.ts`](enclosure/generator/enclosure.ts), built with [manifold-3d](https://github.com/elalish/manifold). Three printed parts, no glue except for the ring:
 
-- **bottom** - the ball with a flat base, a sleeve for the battery, a flat plate the switch screws onto and a threaded neck with a ledge and pegs that hold the LilyPad
+- **bottom** - the ball with a flat base, a flat plate the switch screws onto and a threaded neck with a ledge and pegs that hold the LilyPad
 - **carrier** - sits on the board, keyed to the neck so it cannot turn, the ring is glued onto its shelf
 - **hoop** - a threaded collar that clamps the carrier down
 
 The ring and the board can never rotate against each other, so the wires between them never twist. All dimensions are at the top of the file, measure your parts and tweak them.
 
 ```sh
-cd enclosure
-npm install
-npm run build   # writes print-ready STLs into print/ and assembled ones into stl/ for preview.html
+just enclosure preview   # build and open the 3D preview
+just enclosure export    # print files into enclosure/print/, only if every check passes
+just enclosure check     # is the design free of conflicts and print/ up to date?
 ```
+
+Printing, screws and assembly are in the [enclosure readme](enclosure/README.md).
 
 ## Firmware
 

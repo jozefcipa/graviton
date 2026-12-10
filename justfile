@@ -7,6 +7,9 @@ port := `ls /dev/cu.usbserial-* /dev/cu.usbmodem* 2>/dev/null | head -1 || true`
 
 default: flash
 
+# 3D model: just enclosure build / preview / export / check
+mod enclosure
+
 # compile (PlatformIO fetches the toolchain and the NeoPixel library on the first run)
 build:
     {{pio}} run -d {{dir}}
