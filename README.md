@@ -1,8 +1,8 @@
 # Graviton
 
-A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always the one on the **lowest side**, so tilting the ball rolls the light around the ring like a marble. When the ball is left alone, the light fades out. When the battery gets low, the LED at the USB port blinks red three times and the ball switches itself off.
+![The Graviton ball leaning in a circle while the light rolls around its LED ring to the lowest side](docs/hero/hero-dark.webp)
 
-**[Interactive 3D preview of the enclosure](https://claude.ai/artifact/LJ2UN4dFDSs1xzoUdo3Hxf)**
+A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always the one on the **lowest side**, so tilting the ball rolls the light around the ring like a marble. Left alone, the light fades out. When the battery gets low, the LED at the USB port blinks red three times and the ball goes to sleep.
 
 ## Hardware
 
@@ -19,27 +19,9 @@ A small ball with a ring of 12 NeoPixels on top. Exactly one LED is lit, always 
 
 ![Wiring schematic](docs/wiring.svg)
 
-## Enclosure
-
-A parametric model in [`enclosure/generator/enclosure.ts`](enclosure/generator/enclosure.ts), built with [manifold-3d](https://github.com/elalish/manifold). Three printed parts, no glue except for the ring:
-
-- **bottom** - the ball with a flat base, a flat plate the switch screws onto and a threaded neck with a ledge and pegs that hold the LilyPad
-- **carrier** - sits on the board, keyed to the neck so it cannot turn, the ring is glued onto its shelf
-- **hoop** - a threaded collar that clamps the carrier down
-
-The ring and the board can never rotate against each other, so the wires between them never twist. All dimensions are at the top of the file, measure your parts and tweak them.
-
-```sh
-just enclosure preview   # build and open the 3D preview
-just enclosure export    # print files into enclosure/print/, only if every check passes
-just enclosure check     # is the design free of conflicts and print/ up to date?
-```
-
-Printing, screws and assembly are in the [enclosure readme](enclosure/README.md).
-
 ## Firmware
 
-Needs [just](https://github.com/casey/just) and [PlatformIO Core](https://platformio.org/install/cli) (`brew install platformio`). PlatformIO downloads the AVR toolchain and Adafruit NeoPixel 1.15.1 into `firmware/.pio` on the first build, there is nothing to install by hand.
+Needs [just](https://github.com/casey/just) and [PlatformIO Core](https://platformio.org/install/cli) (`brew install just platformio`). The toolchain and libraries are downloaded on the first build.
 
 ```sh
 just flash     # build and upload (just port=/dev/cu.xxx flash to pick the port)
@@ -48,20 +30,7 @@ just test      # host tests of the LED picking logic
 just ports     # list connected serial ports
 ```
 
-### Layout
-
-```
-firmware/
-├── platformio.ini       board, NeoPixel dependency, native test env
-├── src/
-│   ├── main.cpp         setup/loop, idle fade, serial log
-│   ├── config.h         wiring and every tunable value
-│   ├── accel.cpp/.h     reads the accelerometer in mV
-│   ├── battery.cpp/.h   measures the supply, low battery detection
-│   └── ring.cpp/.h      NeoPixel output: startup wipe, lit LED, red blink
-├── lib/tilt/            tilt direction -> LED, plain C++ without Arduino
-└── test/test_tilt/      Unity tests for lib/tilt, run on the host
-```
+The code is in [`firmware/src`](firmware/src), with every tunable value in [`config.h`](firmware/src/config.h). The tilt to LED logic is plain C++ in [`firmware/lib/tilt`](firmware/lib/tilt), so it can be tested without the board.
 
 ## How it works
 
@@ -69,84 +38,63 @@ Every loop (~40 ms) the firmware measures the supply voltage, reads the accelero
 
 ### 1. Reading the tilt
 
-The ADXL335 outputs one analog voltage per axis. It measures the reaction to gravity, so an axis pointing straight up reads +1 g, pointing down reads -1 g and lying flat reads 0 g. With its 3.3 V supply that is about **1650 mV at 0 g** and roughly **±330 mV per g**.
+The ADXL335 outputs one analog voltage per axis: about 1650 mV when the axis lies flat, ±330 mV when it points straight up or down. X and Y together give the direction of the tilt. Axes read positive when they point up, so (x, y) points to the high side and the firmware uses (-x, -y) for the low side.
 
-Only X and Y are used. Their (x, y) pair is the projection of gravity onto the board plane: its direction tells which way the ball leans, its length how much. Because axes read positive when they point up, (x, y) points to the **high** side, so the firmware uses (-x, -y) for the low side.
+Each axis is averaged over 16 reads. The first read after switching inputs is thrown away, because the sensor's 32 kΩ output is slow to charge the ADC.
 
-Each axis is read 16 times and averaged. The ADXL335 has a 32 kΩ output resistance, which is too slow for the ADC's sample capacitor right after switching inputs, so the first reading after a switch is thrown away and the code waits 200 µs.
+### 2. Cancelling out the battery voltage
 
-### 2. Readings that do not depend on the battery
+The ADC measures relative to the board supply Vcc, which changes from 5.2 V on USB to 3.6 V on an empty LiPo, while the sensor runs on its own fixed 3.3 V. The same tilt would therefore give different readings on every power source.
 
-The ADC does not measure volts, it measures a fraction of its reference, here the board supply Vcc:
-
-```
-counts = V_sensor / Vcc × 1023
-```
-
-The sensor runs on its own regulated 3.3 V, so its output does not change with the battery, but Vcc does: 5.2 V on USB, 4.2 V on a full LiPo, 3.6 V on an empty one. The same tilt therefore gives different counts on every power source.
-
-The ATmega328 has an internal ~1.1 V bandgap reference that stays the same no matter what Vcc is. Measuring it against Vcc gives the supply voltage:
+To fix that, the firmware also measures the ATmega328's internal ~1.1 V bandgap reference, which does not depend on Vcc. Combining the two readings cancels Vcc out:
 
 ```
-counts_bg = 1100 / Vcc × 1023     →     Vcc = 1100 × 1023 / counts_bg
+Vcc      = 1100 × 1023 / counts_bandgap
+V_sensor = counts × Vcc / 1023 = counts × 1100 / counts_bandgap
 ```
 
-Converting the sensor counts back to millivolts with that Vcc cancels Vcc out completely:
-
-```
-V_sensor = counts × Vcc / 1023 = counts × 1100 / counts_bg
-```
-
-So the sensor is effectively measured against the fixed bandgap, and the same tilt reads the same millivolts on USB, on a full battery and on an almost empty one. The bandgap varies by ±10 % between chips, but it is constant on one chip, and only the tilt direction is used, so that error cancels out too.
+The bandgap differs by up to ±10 % between chips but is constant on one chip, so calibrating on the actual board takes care of it.
 
 ### 3. From tilt to LED
 
-The flat reading (`REST_X`, `REST_Y` in `config.h`, measured on the assembled ball) is subtracted to get the tilt, then [`pickLed()`](firmware/lib/tilt/tilt.cpp) turns it into an LED index:
+The flat reading (`REST_X`, `REST_Y`) is subtracted, then [`pickLed()`](firmware/lib/tilt/tilt.cpp) takes the angle of the tilt with `atan2`, rotates it by `RING_OFFSET` and rounds it to the nearest of the 12 LEDs (30° each). Two rules keep the light from flickering:
 
-1. **Angle** - `atan2(y, x)` gives the tilt direction in degrees. `RING_OFFSET` rotates it so LED 0 ends up at 0°, and `FLIP_X` mirrors it when the ring and the sensor's angles turn opposite ways. On this ball the sensor is mounted upside down, which already mirrors it, so `FLIP_X` is off.
-2. **Sector** - 12 LEDs split the circle into 30° sectors, the angle is rounded to the nearest LED centre.
-3. **Deadzone** - below ~7° of tilt (40 mV) the direction is mostly noise, so the lit LED stays where it is. Exactly one LED is always lit, it never flickers around while the ball stands still.
-4. **Hysteresis** - the LED only moves on once the tilt is 6° past the edge of its sector, so it does not flicker between two neighbours on the boundary.
-5. **First pick** - right after reset there is no lit LED to keep yet, so the first pick ignores the deadzone and follows the tilt however small it is.
-
-Only the direction of (x, y) matters, never its length, so a different sensor gain or reference error cannot move the light to a wrong LED.
+- **Deadzone** - below ~7° of tilt the direction is mostly noise, so the lit LED stays where it is. Only the first pick after a reset ignores this.
+- **Hysteresis** - the light moves on only once the tilt is 6° past the edge of the current LED's sector.
 
 ### 4. Idle fade
 
-The firmware remembers where the ball was when it last moved. When the tilt changes by more than `MOVE` (30 mV, ~5°) that position and the time are updated. After 3 s without such a change, the LED fades out in 200 ms. The next movement fades it back in over 500 ms.
-
-The fade scales the ring brightness. The LEDs have 8-bit PWM, so a fade has as many steps as the brightness value: at `BRIGHTNESS` 26 (~10 % of full) that is smooth, at single digits the steps become visible.
+After 3 s without the tilt changing by more than ~5° (`MOVE`), the LED fades out. The next movement fades it back in.
 
 ### 5. Low battery
 
-The measured Vcc is the LiPo voltage, since the board has no regulator. It is smoothed with a running average over ~1 s, so short dips when the LEDs switch on do not count. Below 3600 mV, during use or right after switching on, the LED at the USB port blinks red three times, then the ring turns off and the MCU goes into power-down sleep. Nothing wakes it except a reset or switching the ball off and on, so a ball left switched on does not drain the LiPo into deep discharge. Switching it back on with a still low battery only blinks red again. The dark NeoPixels and the sensor's regulator still draw a few mA in sleep, so charge it soon or switch it off.
+The board has no regulator, so the measured Vcc is the LiPo voltage. It is averaged over ~1 s to ignore short dips. Below 3600 mV (about 3.5 V real, this board reads ~3 % high) the LED at the USB port blinks red three times, the ring turns off and the MCU powers down to protect the LiPo from deep discharge. Only a reset or switching the ball off and on wakes it.
 
-On this board the bandgap reads about 3 % high (5209 mV on 5 V USB), so 3600 measured is about 3.5 V real, the last ~5-10 % of the battery and about where the sensor's own regulator starts to drop out.
+The dark NeoPixels and the sensor's regulator still draw a few mA in sleep, so charge the ball soon or switch it off.
 
 ## Calibration
 
-The values in `firmware/src/config.h` are measured on this ball. With a different sensor, board or a re-glued ring:
-
-- **Flat point** - stand the ball on its flat bottom, run `just monitor` and put the `x` / `y` values into `REST_X` / `REST_Y`.
-- **Ring orientation** - tilt the ball firmly (~45°) towards the USB LED and note `x` / `y`, then towards the LED opposite it. The difference of the two readings points along the ring without depending on the flat point: the angle of (−Δx, −Δy) minus the USB LED index × 30° is `RING_OFFSET`. Then tilt a quarter turn away in the startup wipe direction, if the light ends up on the other side, toggle `FLIP_X`. Fine-tune by eye in 30° steps (one LED), and set `LOW_BATTERY_LED` to the `led` logged while tilted towards the USB port.
-- **Low battery** - measure the USB voltage with a multimeter, compare with the `vcc` in the log and scale `LOW_BATTERY_MV` by the same ratio.
-
-The serial log prints one line per loop:
+The values in `config.h` are measured on this ball. Redo them with a different sensor or board, or a re-glued ring. `just monitor` prints one line per loop:
 
 ```
 vcc=5209 x=1644.68 y=1624.31 led=2
 ```
 
-`vcc` is the measured supply in mV, `x` / `y` the sensor output in mV (before subtracting the flat point) and `led` the lit LED.
+`vcc` is the supply and `x` / `y` the raw sensor output, all in mV.
 
-To try the low battery mode on USB, force the threshold above the USB voltage:
+- **Flat point** - stand the ball on its flat bottom and put `x` / `y` into `REST_X` / `REST_Y`.
+- **Ring orientation** - tilt the ball firmly (~45°) towards the USB LED and note `x` / `y`, then do the same towards the opposite LED and subtract the second reading from the first. `RING_OFFSET` is the angle of (-Δx, -Δy) minus the USB LED index × 30°. Fine-tune it by eye in 30° steps.
+- **Ring direction** - tilt a quarter turn further in the direction of the startup wipe. If the light ends up on the opposite side, toggle `FLIP_X`.
+- **Low battery** - set `LOW_BATTERY_LED` to the `led` logged while tilted towards the USB port. Compare `vcc` with the USB voltage on a multimeter and scale `LOW_BATTERY_MV` by the same ratio.
+
+To try the low battery mode on USB, force the threshold above the USB voltage, then run `just flash` again to restore it:
 
 ```sh
-PLATFORMIO_BUILD_FLAGS=-DLOW_BATTERY_MV=6000 just flash   # then `just flash` again to restore
+PLATFORMIO_BUILD_FLAGS=-DLOW_BATTERY_MV=6000 just flash
 ```
 
 ## Troubleshooting
 
-- **Garbled serial output, LEDs show wrong colours** - the firmware is built for the wrong clock. This LilyPad runs at 16 MHz, a build for 8 MHz runs everything twice as fast, including the serial baud rate and the NeoPixel timing. `platformio.ini` must use `board = diecimilaatmega328`.
+- **Garbled serial output, wrong LED colours** - the firmware is built for the wrong clock. This LilyPad runs at 16 MHz, so `platformio.ini` must use `board = diecimilaatmega328`.
 - **`Serial port busy`** - another monitor still has the port open, close it.
-- **The light points the wrong way** - redo the ring orientation calibration above.
+- **The light points the wrong way** - redo the ring calibration above.
