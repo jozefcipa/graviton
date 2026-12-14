@@ -36,6 +36,8 @@ The code is in [`firmware/src`](firmware/src), with every tunable value in [`con
 
 Every loop (~40 ms) the firmware measures the supply voltage, reads the accelerometer, picks an LED and updates the ring.
 
+To see it in action, try the [tilt playground](https://claude.ai/artifact/HZydk166zg1k5tvtiUJPrW): tilt a 3D model of the ball and follow the X / Y readings, the angle math, the deadzone and the hysteresis step by step.
+
 ### 1. Reading the tilt
 
 The ADXL335 outputs one analog voltage per axis: about 1650 mV when the axis lies flat, ±330 mV when it points straight up or down. X and Y together give the direction of the tilt. Axes read positive when they point up, so (x, y) points to the high side and the firmware uses (-x, -y) for the low side.
